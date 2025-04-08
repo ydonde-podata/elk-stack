@@ -1,0 +1,11 @@
+1: Deploy the operator
+    microk8s helm repo add elastic https://helm.elastic.co && microk8s helm install elastic-operator elastic/eck-operator -n elastic-stack --create-namespace -f values.yaml
+
+
+    helm repo add elastic https://helm.elastic.co && helm install melastic-stack elastic/eck-stack -n elastic-stack --create-namespace -f values.yaml
+
+
+
+    helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm repo update
+helm upgrade [RELEASE_NAME] prometheus-community/kube-state-metrics [flags]

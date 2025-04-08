@@ -1,0 +1,288 @@
+---
+# Default values for eck-stack.
+# This is a YAML-formatted file.
+
+# If enabled, will use the eck-elasticsearch chart and deploy an Elasticsearch resource.
+#
+eck-elasticsearch:
+  enabled: true
+  # This is adjusting the full name of the elasticsearch resource so that both the eck-elasticsearch
+  # and the eck-kibana chart work together by default in the eck-stack chart.
+  fullnameOverride: elasticsearch
+
+  # Version of Elasticsearch.
+  #
+  version: 8.15.0
+
+  nodeSets:
+  - name: default
+    count: 3
+    config:
+      node.store.allow_mmap: false
+    podTemplate:
+      spec:
+        securityContext:
+          fsGroup: 1001080000
+          runAsNonRoot: true
+          runAsUser: 1001080000
+        containers:
+        - name: elasticsearch
+          resources:
+            limits:
+              cpu: 2
+              memory: 4Gi
+            requests:
+              cpu: 1
+              memory: 2Gi
+    volumeClaimTemplates:
+    - metadata:
+        name: elasticsearch-data
+      spec:
+        accessModes:
+        - ReadWriteOnce
+        resources:
+          requests:
+            storage: 100Gi
+
+# If enabled, will use the eck-kibana chart and deploy a Kibana resource.
+#
+eck-kibana:
+  enabled: true
+  # fullnameOverride: kibana
+  spec:
+    # This is also adjusting the kibana reference to the elasticsearch resource named previously so that
+    # both the eck-elasticsearch and the eck-kibana chart work together by elastic-stack in the eck-stack chart.
+    elasticsearchRef:
+      name: elasticsearch
+    config:
+      xpack.fleet.agents.elasticsearch.hosts: ["https://elasticsearch-es-http.elastic-stack.svc:9200"]
+      xpack.fleet.agents.fleet_server.hosts: ["https://fleet-server-agent-http.elastic-stack.svc:8220"]
+      xpack.fleet.packages:
+      - name: apm
+        version: 8.15.0
+      - name: system
+        version: latest
+      - name: elastic_agent
+        version: latest
+      - name: fleet_server
+        version: latest
+      - name: kubernetes
+        version: latest
+      xpack.fleet.agentPolicies:
+      - name: Fleet Server on ECK policy
+        id: eck-fleet-server-new
+        namespace: default
+        monitoring_enabled:
+        - logs
+        - metrics
+        unenroll_timeout: 900
+        package_policies:
+        - name: fleet_server-1
+          id: fleet_server-1
+          package:
+            name: fleet_server
+      - name: Elastic APM
+        id: elastic-apm-policy-4
+        namespace: default
+        monitoring_enabled:
+        - logs
+        - metrics
+        unenroll_timeout: 900
+        package_policies:
+        - name: elastic-apm-policy-1
+          id: elastic-apm-policy-1
+          package:
+            name: apm
+          inputs:
+            - type: apm
+              keep_enabled: true
+              vars:
+                - name: host
+                  value: 0.0.0.0:8200
+                  frozen: true
+                - name: url
+                  value: "https://elastic-stack-eck-apm-server-apm-http.elastic-stack.svc.cluster.local:8200"
+                  frozen: true
+                - name: enable_rum
+                  value: true
+                  frozen: true
+                - name: rum_allow_headers
+                  value:
+                    - traceparent
+                  frozen: true
+                - name: api_key_enabled
+                  value: true
+                  frozen: false
+                - name: secret_token
+                  value: "${ELASTIC_APM_SECRET_TOKEN}"
+                  frozen: false
+                - name: tls_enabled
+                  value: true
+                  frozen: true
+                - name: tls_certificate
+                  value: /mnt/elastic-internal/http-certs/tls.crt
+                  frozen: true
+                - name: tls_key
+                  value: /mnt/elastic-internal/http-certs/tls.key
+                  frozen: true
+      - name: Elastic Agent on ECK policy
+        id: eck-agent-new
+        namespace: default
+        monitoring_enabled:
+        - logs
+        - metrics
+        unenroll_timeout: 900
+        package_policies:
+        - package:
+            name: system
+          name: system-1
+        - package:
+            name: kubernetes
+          name: kubernetes-1
+    http:
+      service:
+        spec:
+          # Type of service to deploy for Kibana.
+          # This deploys a load balancer in a cloud service provider, where supported.
+          #
+          type: ClusterIP
+      # tls:
+      #   selfSignedCertificate:
+      #     subjectAltNames:
+      #     - ip: 1.2.3.4
+      #     - dns: kibana.example.com
+    podTemplate:
+      spec:
+        containers:
+        - name: kibana
+          env:
+            - name: NODE_OPTIONS
+              value: "--max-old-space-size=2048"
+            - name: ELASTIC_APM_SECRET_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: elastic-stack-eck-apm-server-apm-token
+                  key: secret-token
+          resources:
+            requests:
+              memory: 1Gi
+              cpu: 0.5
+            limits:
+              memory: 2Gi
+              cpu: 1
+
+  # Version of Kibana.
+  #
+  version: 8.15.0
+
+# If enabled, will use the eck-agent chart and deploy an Elastic Agent instance.
+#
+eck-agent:
+  enabled: false
+  version: 8.15.0
+  spec:
+    # Agent policy to be used.
+    policyID: eck-fleet-server-new
+    # Reference to ECK-managed Kibana instance.
+    #
+    kibanaRef:
+      name: elastic-stack-eck-kibana
+
+    elasticsearchRefs: []
+
+    # Reference to ECK-managed Fleet instance.
+    #
+    fleetServerRef:
+      name: fleet-server
+
+    mode: fleet
+    #    deployment:
+    #      replicas: 1
+    #      podTemplate:
+    #        spec:
+    #          serviceAccountName: fleet-server
+    #          automountServiceAccountToken: true
+    #          volumes:
+    #          - name: agent-data
+    #            emptyDir: {}
+    #          securityContext:
+    #            runAsUser: 1001080000
+
+    #    deployment:
+    #      replicas: 1
+    #      podTemplate:
+    #        spec:
+    #          serviceAccountName: elastic-agent
+          #hostNetwork: true
+          #dnsPolicy: ClusterFirstWithHostNet
+          #          automountServiceAccountToken: true
+
+# If enabled, will use the eck-fleet-server chart and deploy a Fleet Server resource.
+#
+eck-fleet-server:
+  enabled: true
+  fullnameOverride: "fleet-server"
+  version: 8.15.0
+
+  spec:
+    policyID: eck-fleet-server-new
+    kibanaRef:
+      name: elastic-stack-eck-kibana
+    elasticsearchRefs:
+    - name: elasticsearch
+    deployment:
+      replicas: 1
+      podTemplate:
+        spec:
+          serviceAccountName: fleet-server
+          automountServiceAccountToken: true
+          volumes:
+          - name: agent-data
+            emptyDir: {}
+          securityContext:
+            runAsUser: 1001080000
+            supplementalGroups: [1001080000]
+            #  serviceAccount:
+            #    name: elastic-operator
+            #    namespace: elastic-stack
+
+# If enabled, will use the eck-beats chart and deploy a Beats resource.
+#
+eck-beats:
+  enabled: false
+
+# If enabled, will use the eck-logstash chart and deploy a Logstash resource.
+#
+eck-logstash:
+  enabled: false
+
+# If enabled, will use the eck-apm-server chart and deploy a standalone APM Server resource.
+#
+eck-apm-server:
+  enabled: true
+  version: 8.15.0
+
+  # Count of APM Server replicas to create.
+  #
+  count: 1
+  specs:
+    policyID: eck-fleet-server-new
+
+  # Reference to ECK-managed Elasticsearch resource.
+  #
+  elasticsearchRef:
+    name: elasticsearch
+  kibanaRef:
+    name: elastic-stack-eck-kibana
+  http:
+    service:
+      spec:
+        ports:
+        - name: http
+          port: 8200
+          targetPort: 8200
+
+# If enabled, will use the eck-enterprise-search chart and deploy a Enterprise Search resource.
+#
+eck-enterprise-search:
+  enabled: false
